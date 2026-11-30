@@ -1,0 +1,52 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: enhanced-ids-api
+    restart: unless-stopped
+    environment:
+      ENV: ${ENV:-development}
+      APP_NAME: ${APP_NAME:-Enhanced IDS}
+      DATA_DIR: /app/data
+      DATABASE_URL: ${DATABASE_URL:-sqlite+aiosqlite:////app/data/ids.db}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-only-change-me-in-production-32bytes}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-480}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-change-me-admin}
+      ANALYST_USERNAME: ${ANALYST_USERNAME:-analyst}
+      ANALYST_PASSWORD: ${ANALYST_PASSWORD:-change-me-analyst}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-500}
+      PCAP_EXTRACT_TIMEOUT_SEC: ${PCAP_EXTRACT_TIMEOUT_SEC:-120}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      AUTH_RATE_LIMIT_PER_MIN: ${AUTH_RATE_LIMIT_PER_MIN:-30}
+      UPLOAD_RATE_LIMIT_PER_MIN: ${UPLOAD_RATE_LIMIT_PER_MIN:-20}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ids_data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    container_name: enhanced-ids-web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      API_UPSTREAM: api:8000
+      NGINX_PORT: "80"
+    ports:
+      - "5173:80"
+
+volumes:
+  ids_data:
+

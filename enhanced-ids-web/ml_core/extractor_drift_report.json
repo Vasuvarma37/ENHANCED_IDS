@@ -1,0 +1,162 @@
+{
+  "high_drift": true,
+  "sample_flows": 108,
+  "z_threshold": 1.0,
+  "mean_selected_z": 0.575,
+  "drifting_selected_count": 4,
+  "total_selected_count": 31,
+  "top_drifting_features": [
+    {
+      "feature": "Bwd Header Length",
+      "sample_mean": -0.08643,
+      "train_mean": -0.0,
+      "sample_std": 0.0507,
+      "train_std": 0.05151,
+      "z_shift": 1.678,
+      "std_ratio": 0.9844,
+      "out_of_range_frac": 0.0
+    },
+    {
+      "feature": "Fwd Packet Length Mean",
+      "sample_mean": 0.27023,
+      "train_mean": -0.0,
+      "sample_std": 0.07779,
+      "train_std": 0.18489,
+      "z_shift": 1.4616,
+      "std_ratio": 0.4207,
+      "out_of_range_frac": 0.0
+    },
+    {
+      "feature": "Subflow Fwd Bytes",
+      "sample_mean": 0.17854,
+      "train_mean": -0.0,
+      "sample_std": 0.07388,
+      "train_std": 0.15397,
+      "z_shift": 1.1596,
+      "std_ratio": 0.4798,
+      "out_of_range_frac": 0.0
+    },
+    {
+      "feature": "Init_Win_bytes_forward",
+      "sample_mean": -0.3667,
+      "train_mean": 0.0,
+      "sample_std": 0.12396,
+      "train_std": 0.36455,
+      "z_shift": 1.0059,
+      "std_ratio": 0.34,
+      "out_of_range_frac": 0.0
+    },
+    {
+      "feature": "Down/Up Ratio",
+      "sample_mean": -0.08106,
+      "train_mean": 0.0,
+      "sample_std": 0.05507,
+      "train_std": 0.08573,
+      "z_shift": 0.9455,
+      "std_ratio": 0.6424,
+      "out_of_range_frac": 0.0
+    },
+    {
+      "feature": "Destination Port",
+      "sample_mean": 0.19392,
+      "train_mean": 0.0,
+      "sample_std": 0.12304,
+      "train_std": 0.2163,
+      "z_shift": 0.8966,
+      "std_ratio": 0.5688,
+      "out_of_range_frac": 0.0
+    },
+    {
+      "feature": "Fwd Packet Length Max",
+      "sample_mean": 0.18344,
+      "train_mean": -0.0,
+      "sample_std": 0.07683,
+      "train_std": 0.20865,
+      "z_shift": 0.8792,
+      "std_ratio": 0.3682,
+      "out_of_range_frac": 0.0
+    },
+    {
+      "feature": "min_seg_size_forward",
+      "sample_mean": -0.00866,
+      "train_mean": 0.0,
+      "sample_std": 0.0,
+      "train_std": 0.01044,
+      "z_shift": 0.8298,
+      "std_ratio": 0.0,
+      "out_of_range_frac": 0.0
+    },
+    {
+      "feature": "Fwd Packets/s",
+      "sample_mean": -0.21643,
+      "train_mean": -0.0,
+      "sample_std": 0.17424,
+      "train_std": 0.27699,
+      "z_shift": 0.7814,
+      "std_ratio": 0.629,
+      "out_of_range_frac": 0.0093
+    },
+    {
+      "feature": "Flow Bytes/s",
+      "sample_mean": -0.08393,
+      "train_mean": 0.0,
+      "sample_std": 0.10623,
+      "train_std": 0.11,
+      "z_shift": 0.763,
+      "std_ratio": 0.9657,
+      "out_of_range_frac": 0.0093
+    },
+    {
+      "feature": "Fwd IAT Min",
+      "sample_mean": -0.12927,
+      "train_mean": -0.0,
+      "sample_std": 0.0,
+      "train_std": 0.17161,
+      "z_shift": 0.7532,
+      "std_ratio": 0.0,
+      "out_of_range_frac": 0.0
+    },
+    {
+      "feature": "Packet Length Mean",
+      "sample_mean": 0.17337,
+      "train_mean": -0.0,
+      "sample_std": 0.08353,
+      "train_std": 0.27034,
+      "z_shift": 0.6413,
+      "std_ratio": 0.309,
+      "out_of_range_frac": 0.0
+    },
+    {
+      "feature": "Bwd IAT Total",
+      "sample_mean": -0.22977,
+      "train_mean": -0.0,
+      "sample_std": 0.25712,
+      "train_std": 0.37299,
+      "z_shift": 0.616,
+      "std_ratio": 0.6893,
+      "out_of_range_frac": 0.0
+    },
+    {
+      "feature": "Idle Min",
+      "sample_mean": -0.2435,
+      "train_mean": -0.0,
+      "sample_std": 0.0,
+      "train_std": 0.40691,
+      "z_shift": 0.5984,
+      "std_ratio": 0.0,
+      "out_of_range_frac": 0.0
+    },
+    {
+      "feature": "Active Min",
+      "sample_mean": -0.1289,
+      "train_mean": -0.0,
+      "sample_std": 0.0,
+      "train_std": 0.23411,
+      "z_shift": 0.5506,
+      "std_ratio": 0.0,
+      "out_of_range_frac": 0.0
+    }
+  ],
+  "message": "High feature drift detected: 4/31 selected features exceed |z|>1.0 (mean |z|=0.58). Traffic or extractor semantics differ from CICIDS2017.",
+  "pcap_path": "/home/vasu-varma/vignesh_test.pcapng"
+}

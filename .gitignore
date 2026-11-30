@@ -1,0 +1,39 @@
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environment secrets (keep .env.example tracked)
+.env
+.env.local
+.env.*.local
+
+# Runtime database, uploads, and generated results
+enhanced-ids-web/data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+
+# Frontend dependencies and build output
+node_modules/
+enhanced-ids-web/web/dist/
+*.tsbuildinfo
+npm-debug.log*
+
+# Raw packet captures
+*.pcap
+*.pcapng
+
+# IDE and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+

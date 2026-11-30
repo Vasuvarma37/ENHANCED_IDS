@@ -1,0 +1,27 @@
+[project]
+name = "enhanced-ids-web"
+version = "2.0.0"
+requires-python = ">=3.11"
+
+[tool.pyrefly]
+search-path = ["."]
+python-interpreter-path = "../.venv/bin/python"
+project-includes = [
+    "api/**/*.py",
+    "ml_core/**/*.py",
+    "scripts/**/*.py",
+]
+project-excludes = [
+    "web/**",
+    "data/**",
+]
+
+[tool.pyrefly.errors]
+untyped-import = false
+
+[tool.pyright]
+extraPaths = ["."]
+venvPath = ".."
+venv = ".venv"
+exclude = ["web", "data"]
+

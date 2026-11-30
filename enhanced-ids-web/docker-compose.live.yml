@@ -1,0 +1,17 @@
+# Linux host-NIC sniffing overlay (exposes host interfaces and CAP_NET_RAW/CAP_NET_ADMIN):
+#   docker compose -f docker-compose.yml -f docker-compose.live.yml up --build
+services:
+  api:
+    network_mode: host
+    ports: !reset []
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+
+  web:
+    network_mode: host
+    ports: !reset []
+    environment:
+      API_UPSTREAM: 127.0.0.1:8000
+      NGINX_PORT: "5173"
+
