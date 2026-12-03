@@ -18,6 +18,7 @@ import {
   downloadResultsCsv,
   type AnalysisDetailResponse,
   type FlowRecord,
+  type FlowShapResponse,
   type FlowsPageResponse,
 } from '../api/client';
 
@@ -36,6 +37,30 @@ export const ResultsPage: React.FC = () => {
   const [minScore, setMinScore] = useState('');
   const [search, setSearch] = useState('');
   const [selectedFlow, setSelectedFlow] = useState<FlowRecord | null>(null);
+  const [flowShap, setFlowShap] = useState<FlowShapResponse | null>(null);
+  const [shapLoading, setShapLoading] = useState(false);
+  const [shapError, setShapError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFlowShap(null);
+    setShapError(null);
+    setShapLoading(false);
+  }, [selectedFlow?.id]);
+
+  const handleComputeShap = async () => {
+    if (!jobId || !selectedFlow) return;
+    setShapLoading(true);
+    setShapError(null);
+    const { data, error: err } = await apiClient.POST('/api/analyses/{job_id}/flows/{flow_id}/shap', {
+      params: { path: { job_id: jobId, flow_id: selectedFlow.id } },
+    });
+    setShapLoading(false);
+    if (err || !data) {
+      setShapError('Failed to compute KernelSHAP explanation (result CSV may no longer exist).');
+      return;
+    }
+    setFlowShap(data);
+  };
 
   const loadDetail = useCallback(async () => {
     if (!jobId) return;
@@ -733,16 +758,112 @@ export const ResultsPage: React.FC = () => {
             </div>
 
             <div className="space-y-3">
-              <div>
-                <h4 className="text-sm font-semibold text-white">
-                  Feature attribution (gradient x input)
-                </h4>
-                <p className="text-xs text-slate-400">
-                  Top 5 selected normalised features contributing to this flow&apos;s predicted class.
-                </p>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-semibold text-white">
+                    {flowShap ? flowShap.method : (detail.attribution_method || 'Feature attribution')}
+                  </h4>
+                  <p className="text-xs text-slate-400">
+                    {flowShap
+                      ? 'Exact KernelSHAP values across all 31 selected normalised features.'
+                      : "Top 5 selected normalised features contributing to this flow's predicted class."}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={shapLoading}
+                  onClick={() => void handleComputeShap()}
+                  className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-xs text-cyan-200 disabled:opacity-50 cursor-pointer"
+                >
+                  {shapLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {shapLoading ? 'Computing...' : flowShap ? 'Recompute SHAP' : 'Explain with KernelSHAP'}
+                </button>
               </div>
 
-              {selectedFlow.top_features && selectedFlow.top_features.length > 0 ? (
+              {shapError && (
+                <div className="text-xs text-red-200 bg-red-950/50 border border-red-700/60 rounded-lg px-3 py-2">
+                  {shapError}
+                </div>
+              )}
+
+              {flowShap ? (
+                <>
+                  <div className="grid grid-cols-3 gap-2 text-xs font-mono">
+                    <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                      <div className="text-slate-400 font-sans">Base Value E[f]</div>
+                      <div className="text-slate-200 mt-0.5">{flowShap.base_value.toFixed(4)}</div>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                      <div className="text-slate-400 font-sans">SHAP Sum</div>
+                      <div className="text-cyan-300 mt-0.5">
+                        {flowShap.shap_sum >= 0 ? '+' : ''}
+                        {flowShap.shap_sum.toFixed(4)}
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                      <div className="text-slate-400 font-sans">Pred Prob</div>
+                      <div className="text-white mt-0.5">{(flowShap.predicted_probability * 100).toFixed(2)}%</div>
+                    </div>
+                  </div>
+
+                  <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={flowShap.contributions.slice(0, 10)}
+                        layout="vertical"
+                        margin={{ top: 4, right: 16, left: 20, bottom: 4 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                        <XAxis type="number" stroke="#94a3b8" fontSize={11} />
+                        <YAxis type="category" dataKey="feature" stroke="#cbd5e1" fontSize={10} width={145} />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: '#0f172a',
+                            borderColor: '#334155',
+                            fontSize: '12px',
+                          }}
+                        />
+                        <Bar dataKey="attribution" name="SHAP Value" radius={[0, 4, 4, 0]}>
+                          {flowShap.contributions.slice(0, 10).map((entry) => (
+                            <Cell
+                              key={entry.feature}
+                              fill={entry.attribution >= 0 ? '#f43f5e' : '#22d3ee'}
+                            />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+
+                  <div className="rounded-lg border border-slate-800 overflow-hidden max-h-72 overflow-y-auto">
+                    <table className="w-full text-xs">
+                      <thead className="bg-slate-950 text-slate-400 sticky top-0">
+                        <tr>
+                          <th className="px-3 py-2 text-left">Feature</th>
+                          <th className="px-3 py-2 text-right">Normalised Val</th>
+                          <th className="px-3 py-2 text-right">SHAP Value</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800 font-mono">
+                        {flowShap.contributions.map((tf) => (
+                          <tr key={tf.feature}>
+                            <td className="px-3 py-1.5 text-slate-200 font-sans">{tf.feature}</td>
+                            <td className="px-3 py-1.5 text-right text-slate-300">{tf.value.toFixed(4)}</td>
+                            <td
+                              className={`px-3 py-1.5 text-right ${
+                                tf.attribution >= 0 ? 'text-rose-300' : 'text-cyan-300'
+                              }`}
+                            >
+                              {tf.attribution >= 0 ? '+' : ''}
+                              {tf.attribution.toFixed(5)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : selectedFlow.top_features && selectedFlow.top_features.length > 0 ? (
                 <>
                   <div className="h-52">
                     <ResponsiveContainer width="100%" height="100%">
@@ -791,7 +912,8 @@ export const ResultsPage: React.FC = () => {
                 </>
               ) : (
                 <div className="text-xs text-slate-400 rounded-lg border border-slate-800 p-4 bg-slate-950">
-                  No per-flow attribution recorded (either BENIGN flow or beyond the 200-flow per-request cap).
+                  No per-flow batch attribution recorded (either BENIGN flow or beyond cap). Click
+                  &quot;Explain with KernelSHAP&quot; above to run SHAP on this flow.
                 </div>
               )}
             </div>

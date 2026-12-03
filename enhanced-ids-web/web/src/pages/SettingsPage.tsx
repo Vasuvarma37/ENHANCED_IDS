@@ -11,6 +11,9 @@ export const SettingsPage: React.FC = () => {
   const [benignBoost, setBenignBoost] = useState(1.0);
   const [driftThreshold, setDriftThreshold] = useState(1.0);
   const [retentionDays, setRetentionDays] = useState(30);
+  const [attributionMethod, setAttributionMethod] = useState<'gradient_x_input' | 'shap_gradient'>(
+    'gradient_x_input',
+  );
   const [critScore, setCritScore] = useState(0.95);
   const [critFlows, setCritFlows] = useState(10);
   const [highScore, setHighScore] = useState(0.85);
@@ -27,6 +30,7 @@ export const SettingsPage: React.FC = () => {
         setBenignBoost(data.benign_boost);
         setDriftThreshold(data.drift_z_threshold);
         setRetentionDays(data.alert_retention_days);
+        setAttributionMethod(data.attribution_method ?? 'gradient_x_input');
         setCritScore(data.severity_rules.critical_min_score ?? 0.95);
         setCritFlows(data.severity_rules.critical_min_flows ?? 10);
         setHighScore(data.severity_rules.high_min_score ?? 0.85);
@@ -46,6 +50,7 @@ export const SettingsPage: React.FC = () => {
         benign_boost: benignBoost,
         drift_z_threshold: driftThreshold,
         alert_retention_days: retentionDays,
+        attribution_method: attributionMethod,
         severity_rules: {
           critical_min_score: critScore,
           critical_min_flows: critFlows,
@@ -135,6 +140,24 @@ export const SettingsPage: React.FC = () => {
               className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm text-white disabled:opacity-50"
             />
           </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-slate-300 mb-1">
+            Batch Explainability Method
+          </label>
+          <select
+            disabled={!isAdmin}
+            value={attributionMethod}
+            onChange={(e) => setAttributionMethod(e.target.value as 'gradient_x_input' | 'shap_gradient')}
+            className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm text-white disabled:opacity-50"
+          >
+            <option value="gradient_x_input">Feature Attribution (Gradient x Input — Fast, 200 cap)</option>
+            <option value="shap_gradient">SHAP GradientExplainer (Expected Gradients — 50 cap)</option>
+          </select>
+          <p className="text-[11px] text-slate-400 mt-1">
+            Applies to new uploads and live/replay streams. Exact KernelSHAP (all 31 features) can also be run on any individual flow from the inspection drawer.
+          </p>
         </div>
 
         <div className="border-t border-slate-800 pt-4 space-y-3">

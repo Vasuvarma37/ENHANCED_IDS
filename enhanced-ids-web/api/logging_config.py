@@ -32,6 +32,6 @@ def configure_logging(level: int = logging.INFO) -> None:
     root = logging.getLogger()
     root.handlers = [handler]
     root.setLevel(level)
-    for noisy in ("uvicorn.access", "tensorflow", "absl"):
+    for noisy in ("uvicorn.access", "tensorflow", "absl", "shap"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 

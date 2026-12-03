@@ -5,6 +5,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -14,6 +15,7 @@ import { AlertTriangle, Play, Radio, Square, X } from 'lucide-react';
 import {
   apiClient,
   getStoredToken,
+  type FlowShapResponse,
   type LiveFlowEvent,
   type LiveInterfacesResponse,
   type LiveStatusResponse,
@@ -54,7 +56,31 @@ export const LiveMonitorPage: React.FC = () => {
   const [wsConnected, setWsConnected] = useState(false);
   const [alertFeed, setAlertFeed] = useState<WsAlertFeedItem[]>([]);
   const [selectedFlow, setSelectedFlow] = useState<LiveFlowEvent | null>(null);
+  const [liveShap, setLiveShap] = useState<FlowShapResponse | null>(null);
+  const [liveShapLoading, setLiveShapLoading] = useState(false);
+  const [liveShapError, setLiveShapError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLiveShap(null);
+    setLiveShapError(null);
+    setLiveShapLoading(false);
+  }, [selectedFlow?.event_id, selectedFlow?.timestamp]);
+
+  const handleLiveShap = async () => {
+    if (!selectedFlow?.event_id) return;
+    setLiveShapLoading(true);
+    setLiveShapError(null);
+    const { data, error } = await apiClient.POST('/api/live/flows/{event_id}/shap', {
+      params: { path: { event_id: selectedFlow.event_id } },
+    });
+    setLiveShapLoading(false);
+    if (error || !data) {
+      setLiveShapError('Flow evicted from recent live buffer or SHAP failed.');
+      return;
+    }
+    setLiveShap(data);
+  };
   const wsRef = useRef<WebSocket | null>(null);
 
   const loadMetadata = useCallback(async () => {
@@ -66,8 +92,13 @@ export const LiveMonitorPage: React.FC = () => {
       setIfacesInfo(ifResp.data);
       if (!selectedIface && ifResp.data.interfaces.length > 0) {
         const preferred =
-          ifResp.data.interfaces.find((i) => i.is_up && i.name !== 'lo') ||
-          ifResp.data.interfaces[0];
+          ifResp.data.interfaces.find(
+            (i) =>
+              i.is_up &&
+              i.name !== 'lo' &&
+              !i.name.toLowerCase().includes('loopback') &&
+              !(i.label || '').toLowerCase().includes('loopback')
+          ) || ifResp.data.interfaces[0];
         setSelectedIface(preferred.name);
       }
       if (ifResp.data.replay_sources.length > 0) {
@@ -207,7 +238,7 @@ export const LiveMonitorPage: React.FC = () => {
               >
                 {(ifacesInfo?.interfaces ?? []).map((iface) => (
                   <option key={iface.name} value={iface.name}>
-                    {iface.name} ({iface.is_up ? 'UP' : 'DOWN'})
+                    {iface.label || iface.name} ({iface.is_up ? 'UP' : 'DOWN'})
                   </option>
                 ))}
               </select>
@@ -414,7 +445,7 @@ export const LiveMonitorPage: React.FC = () => {
         <div className="px-5 py-3 border-b border-slate-800 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-white">Recent Live Flows</h2>
           <span className="text-xs text-slate-400">
-            Click a flagged flow for feature attribution (gradient x input)
+            Click a flow to inspect attribution or run KernelSHAP
           </span>
         </div>
         <div className="overflow-x-auto">
@@ -496,8 +527,69 @@ export const LiveMonitorPage: React.FC = () => {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <h4 className="text-sm font-semibold text-white">Feature attribution (gradient x input)</h4>
-            {selectedFlow.top_features && selectedFlow.top_features.length > 0 ? (
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-sm font-semibold text-white">
+                {liveShap
+                  ? liveShap.method
+                  : (selectedFlow.attribution_method || 'Feature attribution')}
+              </h4>
+              {selectedFlow.event_id && (
+                <button
+                  type="button"
+                  disabled={liveShapLoading}
+                  onClick={() => void handleLiveShap()}
+                  className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-xs text-cyan-200 disabled:opacity-50 cursor-pointer"
+                >
+                  {liveShapLoading ? 'Computing...' : liveShap ? 'Recompute SHAP' : 'Run KernelSHAP'}
+                </button>
+              )}
+            </div>
+            {liveShapError && (
+              <div className="text-xs text-red-200 bg-red-950/50 border border-red-700/60 rounded-lg px-3 py-2">
+                {liveShapError}
+              </div>
+            )}
+            {liveShap ? (
+              <>
+                <div className="grid grid-cols-3 gap-2 text-xs font-mono">
+                  <div className="p-2 rounded bg-slate-950 border border-slate-800">
+                    <div className="text-slate-400 font-sans">Base E[f]</div>
+                    <div className="text-slate-200">{liveShap.base_value.toFixed(4)}</div>
+                  </div>
+                  <div className="p-2 rounded bg-slate-950 border border-slate-800">
+                    <div className="text-slate-400 font-sans">SHAP Sum</div>
+                    <div className="text-cyan-300">
+                      {liveShap.shap_sum >= 0 ? '+' : ''}
+                      {liveShap.shap_sum.toFixed(4)}
+                    </div>
+                  </div>
+                  <div className="p-2 rounded bg-slate-950 border border-slate-800">
+                    <div className="text-slate-400 font-sans">Prob</div>
+                    <div className="text-white">{(liveShap.predicted_probability * 100).toFixed(1)}%</div>
+                  </div>
+                </div>
+                <div className="h-60">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={liveShap.contributions.slice(0, 10)} layout="vertical" margin={{ left: 20 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                      <XAxis type="number" stroke="#94a3b8" fontSize={11} />
+                      <YAxis type="category" dataKey="feature" stroke="#cbd5e1" fontSize={10} width={140} />
+                      <Tooltip
+                        contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: '12px' }}
+                      />
+                      <Bar dataKey="attribution" radius={[0, 4, 4, 0]}>
+                        {liveShap.contributions.slice(0, 10).map((entry) => (
+                          <Cell
+                            key={entry.feature}
+                            fill={entry.attribution >= 0 ? '#f43f5e' : '#22d3ee'}
+                          />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </>
+            ) : selectedFlow.top_features && selectedFlow.top_features.length > 0 ? (
               <div className="h-52">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={selectedFlow.top_features} layout="vertical" margin={{ left: 20 }}>
@@ -512,7 +604,9 @@ export const LiveMonitorPage: React.FC = () => {
                 </ResponsiveContainer>
               </div>
             ) : (
-              <div className="text-xs text-slate-400">No feature attribution (BENIGN flow).</div>
+              <div className="text-xs text-slate-400">
+                No batch attribution (BENIGN flow). Click &quot;Run KernelSHAP&quot; above to inspect.
+              </div>
             )}
           </div>
         </div>

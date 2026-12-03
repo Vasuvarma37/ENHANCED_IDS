@@ -81,7 +81,24 @@ class StreamingFlowSession(FlowSession):
         return batch
 
 
-def run_capture(interface: str, flow_timeout: float, batch_interval: float, max_batch: int) -> int:
+def _watch_stdin_eof(stop_event: threading.Event) -> None:
+    try:
+        while not stop_event.is_set():
+            chunk = sys.stdin.read(1)
+            if chunk == "":
+                stop_event.set()
+                break
+    except Exception:
+        stop_event.set()
+
+
+def run_capture(
+    interface: str,
+    flow_timeout: float,
+    batch_interval: float,
+    max_batch: int,
+    stdin_stop: bool = False,
+) -> int:
     stop_event = threading.Event()
 
     def _handle_sig(_signum, _frame):
@@ -89,17 +106,23 @@ def run_capture(interface: str, flow_timeout: float, batch_interval: float, max_
 
     signal.signal(signal.SIGTERM, _handle_sig)
     signal.signal(signal.SIGINT, _handle_sig)
+    if stdin_stop:
+        threading.Thread(target=_watch_stdin_eof, args=(stop_event,), daemon=True).start()
 
     session = StreamingFlowSession(flow_timeout=flow_timeout)
     sniffer = AsyncSniffer(iface=interface, session=session, store=False)
     try:
         sniffer.start()
-    except PermissionError as exc:
+    except (PermissionError, OSError) as exc:
+        hint = (
+            "On Windows install Npcap (WinPcap API-compatible Mode) and run as Administrator."
+            if os.name == "nt"
+            else "On Linux grant CAP_NET_RAW+CAP_NET_ADMIN or run worker as root."
+        )
         print(
             json.dumps(
                 {
-                    "error": f"Insufficient packet-capture privileges on '{interface}': {exc}. "
-                    "On Linux grant CAP_NET_RAW+CAP_NET_ADMIN or run worker as root; on Windows install Npcap."
+                    "error": f"Insufficient packet-capture privileges on '{interface}': {exc}. {hint}"
                 }
             ),
             flush=True,
@@ -139,8 +162,21 @@ def main() -> None:
     parser.add_argument("--flow-timeout", type=float, default=5.0, help="Idle seconds before flushing a flow.")
     parser.add_argument("--batch-interval", type=float, default=1.0, help="Micro-batch emit interval in seconds.")
     parser.add_argument("--max-batch", type=int, default=64, help="Max flows per micro-batch.")
+    parser.add_argument(
+        "--stdin-stop",
+        action="store_true",
+        help="Stop capture cleanly on stdin EOF (cross-platform parent process shutdown).",
+    )
     args = parser.parse_args()
-    sys.exit(run_capture(args.interface, args.flow_timeout, args.batch_interval, args.max_batch))
+    sys.exit(
+        run_capture(
+            args.interface,
+            args.flow_timeout,
+            args.batch_interval,
+            args.max_batch,
+            stdin_stop=args.stdin_stop,
+        )
+    )
 
 
 if __name__ == "__main__":

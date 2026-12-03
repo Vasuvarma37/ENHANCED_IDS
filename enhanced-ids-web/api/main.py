@@ -18,7 +18,7 @@ from ml_core import Detector, MissingColumnsError, PreprocessingSpec
 
 from .auth import seed_default_users
 from .config import Settings, get_settings
-from .database import Base, build_engine, build_session_factory
+from .database import Base, build_engine, build_session_factory, ensure_schema_migrations
 from .deps import get_or_create_settings_row
 from .logging_config import configure_logging, request_id_ctx
 from .rate_limit import SlidingWindowRateLimiter
@@ -54,6 +54,7 @@ def create_app(
         session_factory = build_session_factory(engine)
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+        await ensure_schema_migrations(engine)
 
         async with session_factory() as session:
             await seed_default_users(session, cfg)

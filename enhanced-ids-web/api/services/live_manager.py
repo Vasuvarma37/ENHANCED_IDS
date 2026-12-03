@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import time
+import uuid
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,7 +21,12 @@ import pandas as pd
 from fastapi import WebSocket
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ml_core import Detector, read_csv_auto
+from ml_core import (
+    ATTRIBUTION_SHAP_GRADIENT,
+    Detector,
+    normalise_attribution_method,
+    read_csv_auto,
+)
 from scripts.check_extractor_parity import compute_feature_drift
 from scripts.extract_pcap import extract_pcap_to_csv
 from scripts.feature_mapping import map_cicflowmeter_df
@@ -43,14 +49,31 @@ def list_network_interfaces() -> List[Dict[str, Any]]:
             if operstate_path.is_file():
                 state = operstate_path.read_text(encoding="utf-8", errors="ignore").strip().lower()
                 is_up = state in ("up", "unknown")
-            interfaces.append({"name": entry.name, "is_up": is_up})
+            interfaces.append({"name": entry.name, "label": entry.name, "is_up": is_up})
         return interfaces
 
     try:
-        from scapy.all import get_if_list
+        from scapy.all import conf, get_if_list
+
+        if getattr(conf, "ifaces", None):
+            for iface in conf.ifaces.values():
+                net_name = str(getattr(iface, "network_name", "") or iface)
+                if not net_name:
+                    continue
+                friendly = str(getattr(iface, "name", "") or getattr(iface, "description", "") or net_name).strip()
+                desc = str(getattr(iface, "description", "") or "").strip()
+                label = f"{friendly} - {desc}" if desc and desc != friendly else friendly
+                try:
+                    is_up = bool(iface.is_valid())
+                except Exception:
+                    is_up = True
+                interfaces.append({"name": net_name, "label": label, "is_up": is_up})
+            if interfaces:
+                return interfaces
 
         for name in get_if_list():
-            interfaces.append({"name": str(name), "is_up": True})
+            s = str(name)
+            interfaces.append({"name": s, "label": s, "is_up": True})
     except Exception:
         pass
     return interfaces
@@ -58,7 +81,21 @@ def list_network_interfaces() -> List[Dict[str, Any]]:
 
 def check_live_capture_capability() -> Tuple[bool, str]:
     if os.name == "nt":
-        return True, "Windows requires Npcap installed with WinPcap API compatibility."
+        try:
+            from scapy.all import conf
+
+            if not getattr(conf, "use_pcap", False):
+                return (
+                    False,
+                    "Npcap/WinPcap not detected on Windows. Install Npcap with WinPcap API-compatible Mode enabled (or use Replay mode).",
+                )
+            driver = "Npcap" if getattr(conf, "use_npcap", False) else "WinPcap"
+            return (
+                True,
+                f"{driver} packet driver detected. Run backend as Administrator if Npcap restricts adapter access to admins.",
+            )
+        except Exception as exc:
+            return False, f"Windows packet capture check failed: {exc}"
     if os.geteuid() == 0:
         return True, "Running as root; AF_PACKET raw socket capture available."
     try:
@@ -131,6 +168,7 @@ class LiveCaptureManager:
 
         self._fps_history: Deque[Dict[str, Any]] = deque(maxlen=60)
         self._recent_flows: Deque[Dict[str, Any]] = deque(maxlen=100)
+        self._recent_flow_inputs: Dict[str, pd.DataFrame] = {}
         self._drift_window: Deque[pd.DataFrame] = deque(maxlen=15)
 
     def add_ws(self, ws: WebSocket) -> None:
@@ -193,6 +231,7 @@ class LiveCaptureManager:
         self.drift_warning = None
         self._fps_history.clear()
         self._recent_flows.clear()
+        self._recent_flow_inputs.clear()
         self._drift_window.clear()
 
         if mode == "replay":
@@ -215,11 +254,19 @@ class LiveCaptureManager:
     async def stop(self) -> Dict[str, Any]:
         self._stop_event.set()
         if self._worker_proc and self._worker_proc.returncode is None:
-            self._worker_proc.terminate()
+            if self._worker_proc.stdin is not None:
+                try:
+                    self._worker_proc.stdin.close()
+                except Exception:
+                    pass
             try:
                 await asyncio.wait_for(self._worker_proc.wait(), timeout=3.0)
             except asyncio.TimeoutError:
-                self._worker_proc.kill()
+                try:
+                    self._worker_proc.terminate()
+                    await asyncio.wait_for(self._worker_proc.wait(), timeout=2.0)
+                except asyncio.TimeoutError:
+                    self._worker_proc.kill()
         self._worker_proc = None
 
         if self._worker_task and not self._worker_task.done():
@@ -308,6 +355,8 @@ class LiveCaptureManager:
                 "1.0",
                 "--max-batch",
                 "64",
+                "--stdin-stop",
+                stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
@@ -350,13 +399,20 @@ class LiveCaptureManager:
             setting = await session.get(AppSetting, 1)
             benign_boost = float(setting.benign_boost) if setting else 1.0
             drift_z = float(setting.drift_z_threshold) if setting else 1.0
+            attr_method = normalise_attribution_method(
+                getattr(setting, "attribution_method", None) if setting else None
+            )
             rules = load_severity_rules(setting)
 
+        max_explain = 16 if attr_method == ATTRIBUTION_SHAP_GRADIENT else None
         async with self._inference_semaphore:
             pred_df = await asyncio.to_thread(
                 self._detector.predict_df,
                 batch_df,
                 benign_boost,
+                None,
+                max_explain,
+                attr_method,
             )
 
         n = len(pred_df)
@@ -423,8 +479,11 @@ class LiveCaptureManager:
 
         events: List[Dict[str, Any]] = []
         flagged_events: List[Dict[str, Any]] = []
+        attr_label = str(pred_df.attrs.get("attribution_method") or "feature attribution (gradient x input)")
         for i in range(n):
+            event_id = str(uuid.uuid4())
             ev = {
+                "event_id": event_id,
                 "flow_id": flow_ids[i],
                 "source_ip": src_ips[i],
                 "destination_ip": dst_ips[i],
@@ -435,10 +494,17 @@ class LiveCaptureManager:
                 "attack_score": float(scores[i]),
                 "confidence": float(confs[i]),
                 "flagged": bool(flagged_flags[i]),
+                "attribution_method": attr_label,
                 "top_features": top_feats[i],
             }
             events.append(ev)
+            if len(self._recent_flows) == self._recent_flows.maxlen:
+                oldest = self._recent_flows[-1]
+                oldest_id = oldest.get("event_id")
+                if oldest_id:
+                    self._recent_flow_inputs.pop(oldest_id, None)
             self._recent_flows.appendleft(ev)
+            self._recent_flow_inputs[event_id] = batch_df.iloc[[i]].copy()
             if ev["flagged"]:
                 flagged_events.append(ev)
 
@@ -472,3 +538,14 @@ class LiveCaptureManager:
                 },
             }
         )
+
+    async def explain_live_flow_shap(self, event_id: str) -> Dict[str, Any]:
+        """Compute KernelSHAP breakdown for a buffered recent live/replay flow."""
+        row_df = self._recent_flow_inputs.get(event_id)
+        if row_df is None:
+            raise KeyError("Flow is no longer in the live memory buffer.")
+        async with self._session_factory() as session:
+            setting = await session.get(AppSetting, 1)
+            benign_boost = float(setting.benign_boost) if setting else 1.0
+        async with self._inference_semaphore:
+            return await asyncio.to_thread(self._detector.explain_flow_shap, row_df, benign_boost)

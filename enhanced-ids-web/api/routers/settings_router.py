@@ -7,7 +7,7 @@ import json
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ml_core import Detector
+from ml_core import Detector, normalise_attribution_method
 
 from ..auth import get_current_user, require_admin
 from ..deps import get_db, get_detector, get_or_create_settings_row
@@ -20,6 +20,9 @@ router = APIRouter(prefix="/api/settings", tags=["settings"])
 
 def _to_settings_response(row: AppSetting, request: Request, detector: Detector) -> SettingsResponse:
     rules_dict = load_severity_rules(row)
+    method_key = normalise_attribution_method(getattr(row, "attribution_method", None))
+    if method_key not in ("gradient_x_input", "shap_gradient"):
+        method_key = "gradient_x_input"
     return SettingsResponse(
         benign_boost=row.benign_boost,
         alert_retention_days=row.alert_retention_days,
@@ -28,6 +31,7 @@ def _to_settings_response(row: AppSetting, request: Request, detector: Detector)
         max_upload_mb=request.app.state.settings.max_upload_mb,
         classes=detector.spec.classes,
         selected_feature_count=len(detector.spec.selected_feature_names),
+        attribution_method=method_key,  # type: ignore[arg-type]
     )
 
 
@@ -57,6 +61,8 @@ async def update_settings(
         row.alert_retention_days = body.alert_retention_days
     if body.drift_z_threshold is not None:
         row.drift_z_threshold = float(body.drift_z_threshold)
+    if body.attribution_method is not None:
+        row.attribution_method = body.attribution_method
     if body.severity_rules is not None:
         row.severity_rules_json = json.dumps(body.severity_rules.model_dump())
     await db.commit()

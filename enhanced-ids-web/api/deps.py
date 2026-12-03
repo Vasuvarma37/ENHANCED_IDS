@@ -37,6 +37,7 @@ async def get_or_create_settings_row(db: AsyncSession) -> AppSetting:
             benign_boost=1.0,
             alert_retention_days=30,
             drift_z_threshold=1.0,
+            attribution_method="gradient_x_input",
             severity_rules_json=json.dumps(DEFAULT_SEVERITY_RULES),
         )
         db.add(row)

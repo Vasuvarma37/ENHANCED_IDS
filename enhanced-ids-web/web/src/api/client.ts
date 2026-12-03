@@ -9,6 +9,7 @@ export type AnalysisSummary = components['schemas']['AnalysisSummary'];
 export type AnalysisFinding = components['schemas']['AnalysisFinding'];
 export type EvaluationMetrics = components['schemas']['EvaluationMetrics'];
 export type FlowRecord = components['schemas']['FlowRecord'];
+export type FlowShapResponse = components['schemas']['FlowShapResponse'];
 export type FlowsPageResponse = components['schemas']['FlowsPageResponse'];
 export type FeatureContribution = components['schemas']['FeatureContribution'];
 export type FeatureDriftReport = components['schemas']['FeatureDriftReport'];

@@ -23,7 +23,14 @@ from fastapi import HTTPException, UploadFile, status
 from sqlalchemy import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ml_core import Detector, EmptyDataError
+from ml_core import (
+    ATTRIBUTION_GRADIENT_INPUT,
+    ATTRIBUTION_SHAP_GRADIENT,
+    Detector,
+    EmptyDataError,
+    attribution_display_label,
+    normalise_attribution_method,
+)
 from scripts.check_extractor_parity import compute_feature_drift
 from scripts.feature_mapping import map_cicflowmeter_df
 
@@ -37,6 +44,7 @@ _CHUNK_ROWS = 50_000
 _SQL_INSERT_BATCH = 300
 _UPLOAD_CHUNK_BYTES = 1024 * 1024
 _EXPLAIN_CAP = 200
+_SHAP_JOB_EXPLAIN_CAP = 50
 _PROJECT_WEB_ROOT = Path(__file__).resolve().parent.parent.parent
 
 _PCAP_MAGICS = (
@@ -303,6 +311,7 @@ async def run_analysis_job(
     pcap_timeout_sec: int = 120,
     training_stats_path: Optional[Path] = None,
     drift_z_threshold: float = 1.0,
+    attribution_method: str = ATTRIBUTION_GRADIENT_INPUT,
 ) -> None:
     """Background task executing PCAP extraction (if PCAP) + chunked Detector.predict_df."""
     results_dir.mkdir(parents=True, exist_ok=True)
@@ -368,11 +377,14 @@ async def run_analysis_job(
         wrote_csv_header = False
         row_offset = 0
 
+        method_key = normalise_attribution_method(attribution_method)
+        explain_cap_total = _SHAP_JOB_EXPLAIN_CAP if method_key == ATTRIBUTION_SHAP_GRADIENT else _EXPLAIN_CAP
+
         for raw_chunk in reader:
             if raw_chunk.empty:
                 continue
 
-            explain_remaining = max(0, _EXPLAIN_CAP - explained_used)
+            explain_remaining = max(0, explain_cap_total - explained_used)
 
             async with inference_semaphore:
                 pred_df = await asyncio.to_thread(
@@ -381,6 +393,7 @@ async def run_analysis_job(
                     benign_boost,
                     None,
                     explain_remaining,
+                    method_key,
                 )
 
             chunk_len = len(pred_df)
@@ -641,7 +654,7 @@ async def run_analysis_job(
             "timeline": timeline_payload,
             "top_contributing_features": top_contrib_payload,
             "feature_drift": feature_drift_payload,
-            "attribution_method": "feature attribution (gradient x input)",
+            "attribution_method": attribution_display_label(method_key),
         }
 
         evaluation_payload: Optional[Dict[str, Any]] = None

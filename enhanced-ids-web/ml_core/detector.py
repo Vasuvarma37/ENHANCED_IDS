@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -28,6 +29,35 @@ DEFAULT_BATCH_SIZE = 1024
 DEFAULT_MAX_EXPLAIN = 200
 # Chunk size inside GradientTape so memory stays bounded on up to 200 rows
 _EXPLAIN_BATCH_SIZE = 64
+# Maximum rows for batch SHAP GradientExplainer per predict_df() call
+_SHAP_BATCH_MAX_EXPLAIN = 50
+_SHAP_BACKGROUND_ROWS = 16
+
+ATTRIBUTION_GRADIENT_INPUT = "gradient_x_input"
+ATTRIBUTION_SHAP_GRADIENT = "shap_gradient"
+ATTRIBUTION_SHAP_KERNEL = "shap_kernel"
+
+_ATTRIBUTION_LABELS = {
+    ATTRIBUTION_GRADIENT_INPUT: "feature attribution (gradient x input)",
+    ATTRIBUTION_SHAP_GRADIENT: "SHAP (GradientExplainer)",
+    ATTRIBUTION_SHAP_KERNEL: "SHAP (KernelExplainer)",
+}
+
+
+def normalise_attribution_method(method: Optional[str]) -> str:
+    """Normalise explainability method aliases to canonical internal keys."""
+    raw = (method or ATTRIBUTION_GRADIENT_INPUT).strip().lower()
+    if raw in ("shap", "shap_gradient", "gradient_explainer"):
+        return ATTRIBUTION_SHAP_GRADIENT
+    if raw in ("shap_kernel", "kernel", "kernel_explainer"):
+        return ATTRIBUTION_SHAP_KERNEL
+    return ATTRIBUTION_GRADIENT_INPUT
+
+
+def attribution_display_label(method: Optional[str]) -> str:
+    """Return human-readable attribution method string for API and UI."""
+    key = normalise_attribution_method(method)
+    return _ATTRIBUTION_LABELS[key]
 
 
 def _signed_log1p(x: np.ndarray) -> np.ndarray:
@@ -107,6 +137,7 @@ class Detector:
         batch_size: int = DEFAULT_BATCH_SIZE,
         chunk_size: int = DEFAULT_CHUNK_SIZE,
         max_explain: int = DEFAULT_MAX_EXPLAIN,
+        shap_background_path: Optional[Path] = None,
     ) -> None:
         if not (512 <= batch_size <= 2048):
             raise ValueError(f"batch_size must be between 512 and 2048, got {batch_size}")
@@ -116,6 +147,16 @@ class Detector:
         self._chunk_size = chunk_size
         self._max_explain = max_explain
         self._model = None
+        self._shap_background_path = (
+            Path(shap_background_path)
+            if shap_background_path is not None
+            else self._model_path.parent / "parity_fixture_input.csv"
+        )
+        self._shap_lock = threading.Lock()
+        self._shap_bg_model: Optional[np.ndarray] = None
+        self._shap_bg_sel: Optional[np.ndarray] = None
+        self._shap_grad_explainer: Any = None
+        self._shap_kernel_cache: Dict[float, Any] = {}
         if eager_load:
             self._load_model()
 
@@ -141,6 +182,7 @@ class Detector:
         benign_boost: Optional[float] = None,
         progress_cb: Optional[Callable[[int, int], None]] = None,
         max_explain: Optional[int] = None,
+        explain_method: str = ATTRIBUTION_GRADIENT_INPUT,
     ) -> pd.DataFrame:
         """
         Run the canonical 9-step preprocessing and inference pipeline on *df*.
@@ -152,10 +194,11 @@ class Detector:
           - confidence          : float  (P(predicted_class))
           - flagged             : bool   (predicted_class != BENIGN)
           - probabilities       : list[float]  (softmax probs aligned to spec.classes)
-          - top_features        : list[dict] | None  (top-5 gradient*input for flagged rows)
+          - top_features        : list[dict] | None  (top-5 gradient*input or SHAP for flagged rows)
           - had_invalid_values  : bool   (True if any input column had NaN/inf/non-numeric)
 
         `result.attrs["invalid_rows"]` holds the total count of rows with invalid values.
+        `result.attrs["attribution_method"]` records the display name of the explainability method.
         """
         # 1. Strip whitespace/BOM from column names; drop duplicate columns.
         work = normalise_headers(df, self._spec.duplicate_column_suffix_dropped)
@@ -170,7 +213,15 @@ class Detector:
 
         model = self._load_model()
         boost = float(self._spec.benign_boost if benign_boost is None else benign_boost)
-        explain_cap = self._max_explain if max_explain is None else max(0, max_explain)
+        method_key = normalise_attribution_method(explain_method)
+        default_cap = (
+            min(self._max_explain, _SHAP_BATCH_MAX_EXPLAIN)
+            if method_key == ATTRIBUTION_SHAP_GRADIENT
+            else self._max_explain
+        )
+        explain_cap = default_cap if max_explain is None else max(0, max_explain)
+        if method_key == ATTRIBUTION_SHAP_GRADIENT:
+            explain_cap = min(explain_cap, _SHAP_BATCH_MAX_EXPLAIN)
 
         total_rows = len(work)
         all_classes: List[str] = []
@@ -196,7 +247,7 @@ class Detector:
                 top_feats,
                 invalid_mask,
                 n_explained,
-            ) = self._process_chunk(chunk, model, boost, explain_budget)
+            ) = self._process_chunk(chunk, model, boost, explain_budget, method_key)
 
             explained_count += n_explained
             all_classes.extend(cls_names)
@@ -219,6 +270,7 @@ class Detector:
         result["top_features"] = pd.Series(all_top_features, index=result.index, dtype=object)
         result["had_invalid_values"] = all_invalid_mask
         result.attrs["invalid_rows"] = sum(all_invalid_mask)
+        result.attrs["attribution_method"] = attribution_display_label(method_key)
         return result
 
     def _preprocess(self, df: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -283,6 +335,7 @@ class Detector:
         model: Any,
         benign_boost: float,
         explain_budget: int,
+        explain_method: str = ATTRIBUTION_GRADIENT_INPUT,
     ) -> Tuple[
         List[str],
         List[float],
@@ -314,19 +367,27 @@ class Detector:
         confidences = probs[np.arange(len(probs)), class_ids].tolist()
         flagged = [c != spec.benign_class for c in cls_names]
 
-        # 9. Gradient x input attribution for flagged rows (capped per request)
+        # 9. Feature attribution / SHAP for flagged rows (capped per request)
         top_feats: List[Optional[List[Dict[str, Any]]]] = [None] * len(chunk)
         n_explained = 0
         if explain_budget > 0:
             flagged_indices = [i for i, is_flag in enumerate(flagged) if is_flag]
             explain_indices = flagged_indices[:explain_budget]
             if explain_indices:
-                explanations = self._explain_batch(
-                    X_model[explain_indices],
-                    X_selected[explain_indices],
-                    class_ids[explain_indices],
-                    model,
-                )
+                if explain_method == ATTRIBUTION_SHAP_GRADIENT:
+                    explanations = self._explain_shap_gradient_batch(
+                        X_model[explain_indices],
+                        X_selected[explain_indices],
+                        class_ids[explain_indices],
+                        model,
+                    )
+                else:
+                    explanations = self._explain_batch(
+                        X_model[explain_indices],
+                        X_selected[explain_indices],
+                        class_ids[explain_indices],
+                        model,
+                    )
                 for pos, row_idx in enumerate(explain_indices):
                     top_feats[row_idx] = explanations[pos]
                 n_explained = len(explain_indices)
@@ -404,6 +465,175 @@ class Detector:
                 )
 
         return results
+
+    def _ensure_shap_background(self, model: Any) -> Tuple[np.ndarray, np.ndarray]:
+        """Build or return a balanced multi-class CICIDS2017 SHAP background dataset."""
+        with self._shap_lock:
+            if self._shap_bg_model is not None and self._shap_bg_sel is not None:
+                return self._shap_bg_model, self._shap_bg_sel
+
+            n_sel = len(self._spec.selected_feature_names)
+            zero_sel = np.zeros((1, n_sel), dtype=np.float32)
+
+            if self._shap_background_path.is_file():
+                try:
+                    raw_bg = read_csv_auto(self._shap_background_path)
+                    clean_bg = normalise_headers(raw_bg, self._spec.duplicate_column_suffix_dropped)
+                    if not clean_bg.empty and all(c in clean_bg.columns for c in self._spec.input_columns):
+                        X_m, X_s, _ = self._preprocess(clean_bg)
+                        probs = model.predict(X_m, batch_size=self._batch_size, verbose=0)
+                        pred_ids = np.argmax(probs, axis=1)
+                        picked: List[int] = []
+                        per_class_limit = max(1, _SHAP_BACKGROUND_ROWS // max(1, len(self._spec.classes)))
+                        for cls_idx in range(len(self._spec.classes)):
+                            matches = np.where(pred_ids == cls_idx)[0][: per_class_limit + 1]
+                            picked.extend(int(i) for i in matches)
+                        if not picked:
+                            picked = list(range(min(_SHAP_BACKGROUND_ROWS, len(X_s))))
+                        picked = picked[: _SHAP_BACKGROUND_ROWS - 1]
+                        bg_sel = np.vstack([zero_sel, X_s[picked]]).astype(np.float32, copy=False)
+                        bg_model = bg_sel.reshape(len(bg_sel), n_sel, 1)
+                        self._shap_bg_sel = bg_sel
+                        self._shap_bg_model = bg_model
+                        return bg_model, bg_sel
+                except Exception as exc:
+                    logger.warning("Falling back to zero SHAP background: %s", exc)
+
+            bg_sel = zero_sel
+            bg_model = bg_sel.reshape(1, n_sel, 1)
+            self._shap_bg_sel = bg_sel
+            self._shap_bg_model = bg_model
+            return bg_model, bg_sel
+
+    @staticmethod
+    def _extract_shap_matrix(shap_values: Any, n_rows: int, n_feats: int, n_classes: int) -> np.ndarray:
+        """Normalise SHAP return layouts across versions into shape (n_rows, n_feats, n_classes)."""
+        if isinstance(shap_values, list):
+            stacked = np.stack(
+                [np.asarray(arr, dtype=np.float64).reshape(n_rows, n_feats) for arr in shap_values],
+                axis=-1,
+            )
+            return stacked
+        arr = np.asarray(shap_values, dtype=np.float64)
+        if arr.ndim == 4 and arr.shape == (n_rows, n_feats, 1, n_classes):
+            return arr[:, :, 0, :]
+        if arr.ndim == 3 and arr.shape == (n_rows, n_feats, n_classes):
+            return arr
+        return arr.reshape(n_rows, n_feats, n_classes)
+
+    def _explain_shap_gradient_batch(
+        self,
+        X_model: np.ndarray,
+        X_selected: np.ndarray,
+        class_ids: np.ndarray,
+        model: Any,
+        nsamples: int = 50,
+    ) -> List[List[Dict[str, Any]]]:
+        """Compute Expected Gradients SHAP values via shap.GradientExplainer."""
+        import shap
+
+        bg_model, _ = self._ensure_shap_background(model)
+        with self._shap_lock:
+            if self._shap_grad_explainer is None:
+                self._shap_grad_explainer = shap.GradientExplainer(model, bg_model)
+            explainer = self._shap_grad_explainer
+
+        feats = self._spec.selected_feature_names
+        n_rows = len(X_model)
+        raw_sv = explainer.shap_values(X_model, nsamples=nsamples)
+        sv_3d = self._extract_shap_matrix(raw_sv, n_rows, len(feats), len(self._spec.classes))
+
+        results: List[List[Dict[str, Any]]] = []
+        for i in range(n_rows):
+            cls_id = int(class_ids[i])
+            row_attr = sv_3d[i, :, cls_id]
+            top5_idx = np.argsort(np.abs(row_attr))[::-1][:5]
+            results.append(
+                [
+                    {
+                        "feature": feats[int(j)],
+                        "value": float(X_selected[i, int(j)]),
+                        "attribution": float(row_attr[int(j)]),
+                    }
+                    for j in top5_idx
+                ]
+            )
+        return results
+
+    def explain_flow_shap(
+        self,
+        row_df: pd.DataFrame,
+        benign_boost: Optional[float] = None,
+        nsamples: int = 120,
+    ) -> Dict[str, Any]:
+        """
+        Compute exact single-flow KernelSHAP breakdown across all selected features
+        using shap.KernelExplainer (aligned with the training notebook Section 12).
+        """
+        import shap
+
+        work = normalise_headers(row_df, self._spec.duplicate_column_suffix_dropped)
+        if work.empty:
+            raise EmptyDataError()
+        missing = [c for c in self._spec.input_columns if c not in work.columns]
+        if missing:
+            raise MissingColumnsError(missing)
+
+        model = self._load_model()
+        boost = float(self._spec.benign_boost if benign_boost is None else benign_boost)
+        _, X_sel, _ = self._preprocess(work.iloc[[0]])
+        _, bg_sel = self._ensure_shap_background(model)
+
+        spec = self._spec
+        bi = spec.benign_index
+        n_feats = len(spec.selected_feature_names)
+
+        def _predict_calibrated(x2d: np.ndarray) -> np.ndarray:
+            arr2d = np.asarray(x2d, dtype=np.float32)
+            x3d = arr2d.reshape(len(arr2d), n_feats, 1)
+            probs = model.predict(x3d, verbose=0, batch_size=256).astype(np.float64, copy=True)
+            if boost > 1.0:
+                probs[:, bi] *= boost
+                row_sums = probs.sum(axis=1, keepdims=True)
+                row_sums[row_sums == 0.0] = 1.0
+                probs /= row_sums
+            return probs
+
+        cache_key = round(boost, 4)
+        with self._shap_lock:
+            explainer = self._shap_kernel_cache.get(cache_key)
+            if explainer is None:
+                explainer = shap.KernelExplainer(_predict_calibrated, bg_sel)
+                self._shap_kernel_cache[cache_key] = explainer
+
+        probs_row = _predict_calibrated(X_sel)[0]
+        cls_id = int(np.argmax(probs_row))
+        pred_prob = float(probs_row[cls_id])
+
+        raw_sv = explainer.shap_values(X_sel, nsamples=nsamples, silent=True)
+        sv_3d = self._extract_shap_matrix(raw_sv, 1, n_feats, len(spec.classes))
+        row_shap = sv_3d[0, :, cls_id]
+        base_vals = np.asarray(explainer.expected_value, dtype=np.float64).reshape(-1)
+        base_value = float(base_vals[cls_id])
+
+        order = np.argsort(np.abs(row_shap))[::-1]
+        contributions = [
+            {
+                "feature": spec.selected_feature_names[int(j)],
+                "value": float(X_sel[0, int(j)]),
+                "attribution": float(row_shap[int(j)]),
+            }
+            for j in order
+        ]
+
+        return {
+            "method": attribution_display_label(ATTRIBUTION_SHAP_KERNEL),
+            "predicted_class": spec.classes[cls_id],
+            "predicted_probability": pred_prob,
+            "base_value": base_value,
+            "shap_sum": float(np.sum(row_shap)),
+            "contributions": contributions,
+        }
 
     def normalise_label(self, label: object) -> str:
         """Apply training label normalisation + merged_labels map."""

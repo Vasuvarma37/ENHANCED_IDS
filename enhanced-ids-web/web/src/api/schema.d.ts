@@ -124,6 +124,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analyses/{job_id}/flows/{flow_id}/shap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Explain Analysis Flow Shap
+         * @description Compute on-demand KernelSHAP feature breakdown for any single flow in a completed job.
+         */
+        post: operations["explain_analysis_flow_shap_api_analyses__job_id__flows__flow_id__shap_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analyses/{job_id}/download": {
         parameters: {
             query?: never;
@@ -221,6 +241,26 @@ export interface paths {
         get: operations["get_live_status_api_live_status_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/live/flows/{event_id}/shap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Explain Live Flow Shap
+         * @description Compute on-demand KernelSHAP feature breakdown for a buffered live/replay flow.
+         */
+        post: operations["explain_live_flow_shap_api_live_flows__event_id__shap_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -647,6 +687,24 @@ export interface components {
             /** Top Features */
             top_features?: components["schemas"]["FeatureContribution"][] | null;
         };
+        /** FlowShapResponse */
+        FlowShapResponse: {
+            /**
+             * Method
+             * @default SHAP (KernelExplainer)
+             */
+            method: string;
+            /** Predicted Class */
+            predicted_class: string;
+            /** Predicted Probability */
+            predicted_probability: number;
+            /** Base Value */
+            base_value: number;
+            /** Shap Sum */
+            shap_sum: number;
+            /** Contributions */
+            contributions: components["schemas"]["FeatureContribution"][];
+        };
         /** FlowsPageResponse */
         FlowsPageResponse: {
             /** Items */
@@ -677,6 +735,8 @@ export interface components {
         };
         /** LiveFlowEvent */
         LiveFlowEvent: {
+            /** Event Id */
+            event_id?: string | null;
             /** Flow Id */
             flow_id?: string | null;
             /** Source Ip */
@@ -697,6 +757,8 @@ export interface components {
             confidence: number;
             /** Flagged */
             flagged: boolean;
+            /** Attribution Method */
+            attribution_method?: string | null;
             /** Top Features */
             top_features?: components["schemas"]["FeatureContribution"][] | null;
         };
@@ -804,6 +866,8 @@ export interface components {
         NetworkInterfaceItem: {
             /** Name */
             name: string;
+            /** Label */
+            label?: string | null;
             /** Is Up */
             is_up: boolean;
         };
@@ -857,9 +921,10 @@ export interface components {
             selected_feature_count: number;
             /**
              * Attribution Method
-             * @default feature attribution (gradient x input)
+             * @default gradient_x_input
+             * @enum {string}
              */
-            attribution_method: string;
+            attribution_method: "gradient_x_input" | "shap_gradient";
         };
         /** SettingsUpdateRequest */
         SettingsUpdateRequest: {
@@ -869,6 +934,8 @@ export interface components {
             alert_retention_days?: number | null;
             /** Drift Z Threshold */
             drift_z_threshold?: number | null;
+            /** Attribution Method */
+            attribution_method?: ("gradient_x_input" | "shap_gradient") | null;
             severity_rules?: components["schemas"]["SeverityRules"] | null;
         };
         /** SeverityRules */
@@ -1187,6 +1254,38 @@ export interface operations {
             };
         };
     };
+    explain_analysis_flow_shap_api_analyses__job_id__flows__flow_id__shap_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                flow_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowShapResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     download_analysis_csv_api_analyses__job_id__download_get: {
         parameters: {
             query?: never;
@@ -1360,6 +1459,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LiveStatusResponse"];
+                };
+            };
+        };
+    };
+    explain_live_flow_shap_api_live_flows__event_id__shap_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowShapResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

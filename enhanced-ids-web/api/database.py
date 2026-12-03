@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import AsyncGenerator
 
-from sqlalchemy import event
+from sqlalchemy import event, inspect, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
@@ -39,6 +39,34 @@ def build_engine(database_url: str) -> AsyncEngine:
 
 def build_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     return async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+
+
+async def ensure_schema_migrations(engine: AsyncEngine) -> None:
+    """Idempotently add new columns when upgrading an existing SQLite/Postgres database."""
+    migrations = (
+        (
+            "app_settings",
+            "attribution_method",
+            "ALTER TABLE app_settings ADD COLUMN attribution_method VARCHAR(32) NOT NULL DEFAULT 'gradient_x_input'",
+        ),
+        (
+            "analyses",
+            "attribution_method",
+            "ALTER TABLE analyses ADD COLUMN attribution_method VARCHAR(32) NOT NULL DEFAULT 'gradient_x_input'",
+        ),
+    )
+
+    def _apply(sync_conn) -> None:
+        insp = inspect(sync_conn)
+        for table_name, col_name, ddl in migrations:
+            if not insp.has_table(table_name):
+                continue
+            existing = {c["name"] for c in insp.get_columns(table_name)}
+            if col_name not in existing:
+                sync_conn.execute(text(ddl))
+
+    async with engine.begin() as conn:
+        await conn.run_sync(_apply)
 
 
 async def get_db_session(session_factory: async_sessionmaker[AsyncSession]) -> AsyncGenerator[AsyncSession, None]:

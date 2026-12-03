@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
 
 from ..auth import decode_token, get_current_user, require_admin
 from ..schemas import (
+    FlowShapResponse,
     LiveInterfacesResponse,
     LiveStartRequest,
     LiveStatusResponse,
@@ -88,6 +89,20 @@ async def get_live_status(
     _user: UserInfo = Depends(get_current_user),
 ) -> LiveStatusResponse:
     return LiveStatusResponse(**_manager(request).get_status())
+
+
+@router.post("/api/live/flows/{event_id}/shap", response_model=FlowShapResponse)
+async def explain_live_flow_shap(
+    event_id: str,
+    request: Request,
+    _user: UserInfo = Depends(get_current_user),
+) -> FlowShapResponse:
+    """Compute on-demand KernelSHAP feature breakdown for a buffered live/replay flow."""
+    try:
+        payload = await _manager(request).explain_live_flow_shap(event_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    return FlowShapResponse(**payload)
 
 
 @router.websocket("/ws/live")

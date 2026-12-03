@@ -53,6 +53,7 @@ class AppSetting(Base):
     benign_boost: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
     alert_retention_days: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
     drift_z_threshold: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    attribution_method: Mapped[str] = mapped_column(String(32), nullable=False, default="gradient_x_input")
     severity_rules_json: Mapped[str] = mapped_column(
         Text, nullable=False, default=lambda: json.dumps(DEFAULT_SEVERITY_RULES)
     )
@@ -76,6 +77,7 @@ class AnalysisJob(Base):
     findings_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     results_csv_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    attribution_method: Mapped[str] = mapped_column(String(32), nullable=False, default="gradient_x_input")
     created_by: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

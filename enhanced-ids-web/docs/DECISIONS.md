@@ -12,8 +12,11 @@
 **Decision:** When `benign_boost > 1.0`, multiply `P(BENIGN)` by `benign_boost` and renormalise the row probability vector to sum to 1.0 before computing `argmax`, `flagged = class != BENIGN`, and `attack_score = 1 - P(BENIGN)`.
 **Reason:** Positive row renormalisation produces the exact same `argmax` decision as unrenormalised `P(BENIGN) * benign_boost`, while keeping probabilities summing to 1.0 and `attack_score` bounded in `[0, 1]`.
 
-## D4 — Explanations: Feature Attribution (`gradient x input`)
-**Decision:** Compute per-row explanations for flagged rows (capped at 200 rows per `predict_df` request across all chunks) using `tf.GradientTape` (`gradient * input`) on the `(m, 31, 1)` selected normalised inputs with respect to the predicted class probability. Return top 5 features (`feature`, `value`, `attribution`). Labeled explicitly `"feature attribution (gradient x input)"` in API and UI (never called SHAP).
+## D4 — Explanations: Gradient x Input + SHAP (`GradientExplainer` & `KernelExplainer`)
+**Decision:** Support three complementary explainability modes on the frozen CNN-BiGRU-Attention `(m, 31, 1)` pipeline:
+1. **Default fast batch mode (`gradient_x_input`):** `tf.GradientTape` (`gradient * input`) on up to 200 flagged rows per request, labeled `"feature attribution (gradient x input)"`.
+2. **Optional batch SHAP mode (`shap_gradient`):** Admin-selectable via `AppSetting.attribution_method` using `shap.GradientExplainer` over a balanced multi-class CICIDS2017 background from `parity_fixture_input.csv` (capped at 50 flagged rows per upload or 16 per live micro-batch), labeled `"SHAP (GradientExplainer)"`.
+3. **On-demand single-flow KernelSHAP (`shap_kernel`):** Exposed via `POST /api/analyses/{job_id}/flows/{flow_id}/shap` and `POST /api/live/flows/{event_id}/shap` using `shap.KernelExplainer` across all 31 selected features with calibrated `base_value` and exact local additivity, labeled `"SHAP (KernelExplainer)"`.
 
 ## D5 — Chunking & Memory Bounds
 **Decision:** Process DataFrames in 50,000-row chunks inside `Detector.predict_df()` and run `model.predict` with `batch_size=1024` (within the 512–2048 range). Rows with NaN/inf are never dropped; `had_invalid_values` (per-row boolean) and `result.attrs["invalid_rows"]` (total rows with invalid values) preserve 1:1 row alignment.

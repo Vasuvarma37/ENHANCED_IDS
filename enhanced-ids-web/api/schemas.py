@@ -52,6 +52,9 @@ class SeverityRules(BaseModel):
     )
 
 
+AttributionMethodKey = Literal["gradient_x_input", "shap_gradient"]
+
+
 class SettingsResponse(BaseModel):
     benign_boost: float
     alert_retention_days: int
@@ -60,13 +63,14 @@ class SettingsResponse(BaseModel):
     max_upload_mb: int
     classes: List[str]
     selected_feature_count: int
-    attribution_method: str = "feature attribution (gradient x input)"
+    attribution_method: AttributionMethodKey = "gradient_x_input"
 
 
 class SettingsUpdateRequest(BaseModel):
     benign_boost: Optional[float] = Field(default=None, ge=1.0, le=100.0)
     alert_retention_days: Optional[int] = Field(default=None, ge=1, le=3650)
     drift_z_threshold: Optional[float] = Field(default=None, ge=0.2, le=10.0)
+    attribution_method: Optional[AttributionMethodKey] = None
     severity_rules: Optional[SeverityRules] = None
 
 
@@ -102,6 +106,15 @@ class FeatureContribution(BaseModel):
     feature: str
     value: float
     attribution: float
+
+
+class FlowShapResponse(BaseModel):
+    method: str = "SHAP (KernelExplainer)"
+    predicted_class: str
+    predicted_probability: float
+    base_value: float
+    shap_sum: float
+    contributions: List[FeatureContribution]
 
 
 class AggregatedFeatureContribution(BaseModel):
@@ -239,6 +252,7 @@ class MissingColumnsDetail(BaseModel):
 # ---------------------------------------------------------------------------
 class NetworkInterfaceItem(BaseModel):
     name: str
+    label: Optional[str] = None
     is_up: bool
 
 
@@ -270,6 +284,7 @@ class LiveFpsPoint(BaseModel):
 
 
 class LiveFlowEvent(BaseModel):
+    event_id: Optional[str] = None
     flow_id: Optional[str] = None
     source_ip: Optional[str] = None
     destination_ip: Optional[str] = None
@@ -280,6 +295,7 @@ class LiveFlowEvent(BaseModel):
     attack_score: float
     confidence: float
     flagged: bool
+    attribution_method: Optional[str] = None
     top_features: Optional[List[FeatureContribution]] = None
 
 

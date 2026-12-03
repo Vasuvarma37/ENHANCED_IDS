@@ -251,7 +251,7 @@ export const AlertsPage: React.FC = () => {
             </div>
 
             <div className="space-y-2">
-              <h4 className="text-sm font-semibold text-white">Feature attribution (gradient x input)</h4>
+              <h4 className="text-sm font-semibold text-white">Top Contributing Features (Attribution / SHAP)</h4>
               {selected.top_features && selected.top_features.length > 0 ? (
                 <div className="h-48">
                   <ResponsiveContainer width="100%" height="100%">

@@ -420,6 +420,63 @@
         }
       }
     },
+    "/api/analyses/{job_id}/flows/{flow_id}/shap": {
+      "post": {
+        "tags": [
+          "analyses"
+        ],
+        "summary": "Explain Analysis Flow Shap",
+        "description": "Compute on-demand KernelSHAP feature breakdown for any single flow in a completed job.",
+        "operationId": "explain_analysis_flow_shap_api_analyses__job_id__flows__flow_id__shap_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "flow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Flow Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowShapResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/analyses/{job_id}/download": {
       "get": {
         "tags": [
@@ -657,6 +714,54 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/api/live/flows/{event_id}/shap": {
+      "post": {
+        "tags": [
+          "live"
+        ],
+        "summary": "Explain Live Flow Shap",
+        "description": "Compute on-demand KernelSHAP feature breakdown for a buffered live/replay flow.",
+        "operationId": "explain_live_flow_shap_api_live_flows__event_id__shap_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowShapResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/alerts/stats": {
@@ -1894,6 +1999,47 @@
         ],
         "title": "FlowRecord"
       },
+      "FlowShapResponse": {
+        "properties": {
+          "method": {
+            "type": "string",
+            "title": "Method",
+            "default": "SHAP (KernelExplainer)"
+          },
+          "predicted_class": {
+            "type": "string",
+            "title": "Predicted Class"
+          },
+          "predicted_probability": {
+            "type": "number",
+            "title": "Predicted Probability"
+          },
+          "base_value": {
+            "type": "number",
+            "title": "Base Value"
+          },
+          "shap_sum": {
+            "type": "number",
+            "title": "Shap Sum"
+          },
+          "contributions": {
+            "items": {
+              "$ref": "#/components/schemas/FeatureContribution"
+            },
+            "type": "array",
+            "title": "Contributions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "predicted_class",
+          "predicted_probability",
+          "base_value",
+          "shap_sum",
+          "contributions"
+        ],
+        "title": "FlowShapResponse"
+      },
       "FlowsPageResponse": {
         "properties": {
           "items": {
@@ -1963,6 +2109,17 @@
       },
       "LiveFlowEvent": {
         "properties": {
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
           "flow_id": {
             "anyOf": [
               {
@@ -2044,6 +2201,17 @@
           "flagged": {
             "type": "boolean",
             "title": "Flagged"
+          },
+          "attribution_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribution Method"
           },
           "top_features": {
             "anyOf": [
@@ -2338,6 +2506,17 @@
             "type": "string",
             "title": "Name"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "is_up": {
             "type": "boolean",
             "title": "Is Up"
@@ -2457,8 +2636,12 @@
           },
           "attribution_method": {
             "type": "string",
+            "enum": [
+              "gradient_x_input",
+              "shap_gradient"
+            ],
             "title": "Attribution Method",
-            "default": "feature attribution (gradient x input)"
+            "default": "gradient_x_input"
           }
         },
         "type": "object",
@@ -2513,6 +2696,21 @@
               }
             ],
             "title": "Drift Z Threshold"
+          },
+          "attribution_method": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "gradient_x_input",
+                  "shap_gradient"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribution Method"
           },
           "severity_rules": {
             "anyOf": [
